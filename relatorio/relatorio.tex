@@ -1,0 +1,98 @@
+% Compile com: pdflatex relatorio.tex (2x). Coloque em TP3/relatorio/ (os gráficos vêm de ../results/).
+% Para o formato SBRC, baixe sbc-template.sty em https://www.sbc.org.br (templates) e troque o preâmbulo
+% por \usepackage{sbc-template}, mantendo o corpo. Revise o texto com suas próprias palavras antes de entregar.
+\documentclass[10pt,twocolumn]{article}
+\usepackage[utf8]{inputenc}\usepackage[T1]{fontenc}\usepackage[brazil]{babel}
+\usepackage{graphicx,booktabs,amsmath,url}\usepackage[margin=1.8cm]{geometry}
+\title{Análise Experimental de CUBIC vs.\ BBR e de Retomada de Sessão em Redes Degradadas}
+\author{Aluno 1 \and Aluno 2\\ UFPI/CSHNB -- Redes de Computadores II}
+\date{}
+\begin{document}\maketitle
+
+\begin{abstract}
+Este trabalho avalia, em uma bancada Docker com emulação de canal via \texttt{tc netem}, (i) o impacto de 2\% de perda
+sobre a vazão dos algoritmos TCP CUBIC e BBR e (ii) o custo de estabelecimento de conexão de HTTP/2 sobre TCP+TLS~1.3 e de
+HTTP/3, com e sem conexão previamente estabelecida. Com 5 repetições por teste, o CUBIC obteve 5,91~Mbps (mediana 3,24~Mbps) no
+canal WAN com perda, contra 290,57~Mbps do BBR. O TTFB mediano foi de 171~ms (HTTP/2), 124~ms (HTTP/3 \emph{cold}) e 60~ms
+(HTTP/3 \emph{warm}), diferenças de cerca de 1~RTT entre cada modo.
+\end{abstract}
+
+\section{Introdução}
+Redes de longa distância combinam alto RTT e perdas não causadas por congestionamento, cenário em que algoritmos baseados em perda e
+handshakes com múltiplos RTTs penalizam o desempenho. Medimos dois mecanismos da camada de transporte moderna: o controle de
+congestionamento baseado em modelo (BBR) e o handshake integrado do QUIC, explicando os resultados com base em Tanenbaum~\cite{tanenbaum}.
+
+\section{Metodologia}
+\textbf{Ambiente.} Três contêineres em uma rede \emph{bridge} 172.20.0.0/16: servidor iperf3 (172.20.0.10), servidor Caddy~2.7 com HTTP/3
+(172.20.0.30) e cliente (172.20.0.50) com \texttt{iperf3~3.x} e \texttt{curl~8.2.1} (BoringSSL, quiche~0.18.0, imagem \texttt{ymuski/curl-http3}).
+Host: Windows com WSL2, kernel Linux 6.6.87.2, módulo \texttt{tcp\_bbr} carregado.
+
+\textbf{Emulação de canal.} O \texttt{netem} atua apenas na \emph{saída} de cada interface. Por isso o atraso foi aplicado nas duas
+pontas (cliente e servidor): 0,5~ms por sentido na LAN (RTT = 1~ms) e 25~ms por sentido na WAN (RTT = 50~ms). Nos testes com perda, 2\%
+foi aplicado em ambos os sentidos. Esse é um desvio deliberado da especificação, que aplica as regras só no servidor e resultaria em RTT
+efetivo de 25~ms.
+
+\textbf{Testes.} Bloco A: \texttt{iperf3 -c 172.20.0.10 -t 15 -C \{cubic|bbr\} -J}, 5 repetições (E01--E03). Bloco B: \texttt{curl} medindo
+\texttt{time\_starttransfer} para um objeto de 1~KB com RTT = 50~ms e sem perda, 5 repetições (E04: HTTP/2; E05: HTTP/3 \emph{cold},
+novo processo a cada medição; E06: segunda requisição HTTP/3 na mesma invocação do \texttt{curl}, sobre conexão QUIC já
+estabelecida). Reportamos média, desvio padrão amostral e, onde há \emph{outliers}, a mediana.
+
+\section{Resultados}
+\begin{figure}[h]\centering\includegraphics[width=\columnwidth]{../results/grafico1_blocoA.png}
+\caption{Vazão média (escala log.) de CUBIC (LAN/WAN) e BBR (WAN); barras: $\pm1$ DP.}\end{figure}
+\begin{figure}[h]\centering\includegraphics[width=\columnwidth]{../results/grafico2_blocoB.png}
+\caption{TTFB médio de HTTP/2, HTTP/3 \emph{cold} e HTTP/3 \emph{warm}; barras: $\pm1$ DP.}\end{figure}
+
+\begin{table}[h]\centering\small
+\caption{Resumo ($n=5$). Retx: total nas 5 repetições.}
+\begin{tabular}{llrrr}\toprule
+ID & Teste & Média & DP & Retx\\\midrule
+E01 & CUBIC LAN (Mbps) & 10475,04 & 1162,47 & 225\\
+E02 & CUBIC WAN (Mbps) & 5,91 & 6,12 & 641\\
+E03 & BBR WAN (Mbps) & 290,57 & 27,67 & 38455\\\midrule
+E04 & HTTP/2 (ms) & 231,35 & 134,17 & --\\
+E05 & HTTP/3 cold (ms) & 140,23 & 37,80 & --\\
+E06 & HTTP/3 warm (ms) & 59,68 & 1,00 & --\\\bottomrule
+\end{tabular}\end{table}
+
+Duas observações sobre dispersão. No E02, uma repetição atingiu 16,85~Mbps enquanto as demais ficaram entre 2,86 e 3,50~Mbps; a mediana
+(3,24~Mbps) representa melhor o comportamento típico. Em E04 e E05, a primeira repetição (470,9~ms e 207,8~ms) destoa das demais
+(medianas de 171,1~ms e 123,9~ms), efeito de \emph{cold start} do ambiente (cache ARP e rotas no WSL2) e não do protocolo; as medianas
+são usadas na discussão.
+
+\section{Discussão}
+\subsection{CUBIC vs.\ BBR sob 2\% de perda (Seç.~6.5.11 e 6.6.2)}
+O CUBIC é baseado em perda: cada descarte é interpretado como congestionamento e provoca redução multiplicativa de \texttt{cwnd}
+(fator $\beta\approx0{,}7$), seguida de crescimento cúbico em função do tempo desde a última perda. Com $p=2\%$ e RTT de 50~ms, ocorre
+uma perda a cada $\sim$50 pacotes e a janela nunca se aproxima do BDP. A relação clássica
+$\text{vazão}\approx 1{,}22\,\text{MSS}/(\text{RTT}\sqrt{p})$ prevê $\approx2$~Mbps para MSS de 1460~B; medimos mediana de 3,24~Mbps, mesma
+ordem de grandeza, com média inflada por uma repetição atípica. Como a vazão cai com o RTT, a mesma perda é desprezível na LAN
+(E01: 10,5~Gbps, limitado pelo ambiente virtual) e devastadora na WAN, uma queda de três ordens de grandeza.
+O BBR não usa perda como sinal de controle: estima a banda do gargalo (máximo da taxa de entrega recente) e o RTT mínimo, mantendo a
+quantidade em voo próxima ao BDP $=\text{BtlBw}\times\text{RTprop}$ e regulando o envio por \emph{pacing}. Perdas aleatórias não alteram
+essas estimativas, e o BBR manteve 290,57~Mbps, cerca de 49 vezes a média do CUBIC (90 vezes a mediana). O custo aparece nas
+retransmissões: 38455 contra 641. Isso é coerente com $\sim$370 mil segmentos por execução ($\approx$544~MB em 15~s) e perda de 2\%, ou
+seja, $\approx$7400 perdas por execução: o BBR retransmite tudo o que é perdido sem reduzir a taxa, enquanto o CUBIC envia pouco e
+retransmite pouco.
+
+\subsection{HTTP/2 vs.\ HTTP/3 cold vs.\ warm (Seç.~6.6.1)}
+Com RTT = 50~ms, o TTFB é dominado pelo número de RTTs antes do primeiro byte. HTTP/2 sobre TCP+TLS~1.3 exige 1~RTT para o handshake TCP,
+1~RTT para o TLS e 1~RTT para requisição/resposta: $\approx 3\,\text{RTT}=150$~ms (mediana medida: 171~ms). No QUIC, transporte e TLS~1.3
+são integrados; o handshake completo leva 1~RTT e a requisição outro, totalizando $\approx 2\,\text{RTT}=100$~ms (medido: 124~ms).
+Com a conexão já estabelecida, só resta o 1~RTT da requisição/resposta, $\approx 50$~ms (medido: 59,7~ms; DP de apenas 1,0~ms). Nesse caso
+\texttt{connect} e \texttt{appconnect} foram nulos, indicando reuso da conexão, e não uma nova conexão com 0-RTT. O ganho de 1~RTT por
+degrau é o mesmo que o 0-RTT proporcionaria numa reconexão, pois a requisição também seguiria no primeiro voo de pacotes; porém o 0-RTT
+não foi verificado experimentalmente, e é vulnerável a \emph{replay}, sendo seguro apenas para requisições idempotentes. O excesso de
+9 a 21~ms sobre o valor teórico se deve ao custo criptográfico, ao processamento do \texttt{curl} e ao ambiente virtualizado.
+
+\section{Conclusão}
+Em canal com 2\% de perda e RTT de 50~ms, o BBR superou o CUBIC em cerca de duas ordens de grandeza de vazão, ao custo de mais
+retransmissões. Quanto ao handshake, cada etapa eliminada do estabelecimento (TCP separado de TLS, depois a própria conexão) reduziu o
+TTFB em cerca de 1~RTT. Limitações: ambiente virtualizado sobre WSL2, perda aplicada em ambos os sentidos, $n=5$ (alta variância no CUBIC) e
+ausência de verificação de 0-RTT real. Trabalhos futuros: capturar o tráfego com \texttt{tcpdump} para confirmar \emph{early data}
+e variar a taxa de perda.
+
+\begin{thebibliography}{1}
+\bibitem{tanenbaum} A.~S. Tanenbaum, N.~Feamster, D.~Wetherall. \emph{Redes de Computadores}, 6.\ ed., Pearson, 2021.
+\end{thebibliography}
+\end{document}

@@ -1,0 +1,9 @@
+{
+	auto_https off
+}
+
+https://172.20.0.30 {
+	tls /etc/caddy/certs/server.crt /etc/caddy/certs/server.key
+	root * /usr/share/caddy
+	file_server
+}

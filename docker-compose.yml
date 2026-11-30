@@ -1,0 +1,36 @@
+services:
+  server-tcp:
+    build: { context: ., dockerfile: Dockerfile.iperf }
+    container_name: server_tcp_cc
+    cap_add: [NET_ADMIN]
+    command: ["-s"]
+    networks:
+      net_bench:
+        ipv4_address: 172.20.0.10
+
+  server-http3:
+    build: { context: ., dockerfile: Dockerfile.caddy }
+    container_name: server_http3_quic
+    cap_add: [NET_ADMIN]
+    volumes:
+      - ./certs:/etc/caddy/certs:ro
+      - ./site:/usr/share/caddy:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      net_bench:
+        ipv4_address: 172.20.0.30
+
+  client-bench:
+    build: { context: ., dockerfile: Dockerfile.client }
+    container_name: client_bench
+    cap_add: [NET_ADMIN]
+    networks:
+      net_bench:
+        ipv4_address: 172.20.0.50
+
+networks:
+  net_bench:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

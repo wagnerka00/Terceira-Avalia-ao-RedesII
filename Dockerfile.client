@@ -1,0 +1,9 @@
+FROM ymuski/curl-http3:latest
+
+USER root
+
+RUN apt-get update && \
+    apt-get install -y iperf3 iproute2 && \
+    rm -rf /var/lib/apt/lists/*
+
+ENTRYPOINT ["sleep", "infinity"]
